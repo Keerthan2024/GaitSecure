@@ -1,0 +1,270 @@
+openapi: 3.0.3
+info:
+  title: GaitSecure Backend API
+  version: "1.0.0"
+  description: >
+    Multimodal gait authentication backend (sensor + video). All endpoints are under `/api`.
+servers:
+  - url: "{BASE_URL}"
+    variables:
+      BASE_URL:
+        default: https://example.ngrok-free.dev
+        description: Base URL of the backend WITHOUT trailing slash (use your HTTPS ngrok/cloudflared URL)
+
+paths:
+  /api/health:
+    get:
+      summary: Health check
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  message:
+                    type: string
+                    example: GaitSecure backend is healthy
+
+  /api/enroll:
+    post:
+      summary: Enroll a user with sensor and/or video data
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [user]
+              properties:
+                user:
+                  type: string
+                  description: User ID to enroll
+                  example: gn
+                sensor_file:
+                  type: string
+                  format: binary
+                  description: Sensor CSV or .npy embedding (optional)
+                video_file:
+                  type: string
+                  format: binary
+                  description: Walking video (.mp4/.mov/.avi) or .npy embedding (optional)
+      responses:
+        "200":
+          description: Enrollment result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: enrolled
+                  user:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: true
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/authenticate_upload:
+    post:
+      summary: Authenticate using uploaded files (sensor/video) with thresholds and optional liveness
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [mod]
+              properties:
+                mod:
+                  type: string
+                  enum: [sensor, video, both]
+                  example: both
+                user:
+                  type: string
+                  nullable: true
+                  description: If provided, compare only to this user; else search all users
+                sensor_file:
+                  type: string
+                  format: binary
+                  description: Sensor CSV or .npy embedding (optional depending on mod)
+                video_file:
+                  type: string
+                  format: binary
+                  description: Video (.mp4/.mov/.avi) or .npy embedding (optional depending on mod)
+                threshold_sensor:
+                  type: number
+                  format: float
+                  example: 0.875
+                threshold_video:
+                  type: number
+                  format: float
+                  example: 0.75
+                fusion_weight_video:
+                  type: number
+                  format: float
+                  example: 0.6
+                sensor_step_times:
+                  type: string
+                  nullable: true
+                  description: JSON array of timestamps as string, e.g. "[0.1,0.55,1.05]"
+                video_step_times:
+                  type: string
+                  nullable: true
+                  description: JSON array of timestamps as string, e.g. "[0.12,0.56,1.10]"
+      responses:
+        "200":
+          description: Authentication result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResult"
+        "400":
+          description: Bad request (validation, missing files)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/authenticate:
+    post:
+      summary: Authenticate using JSON body (paths or arrays) – advanced clients
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mod]
+              properties:
+                mod:
+                  type: string
+                  enum: [sensor, video, both]
+                user:
+                  type: string
+                  nullable: true
+                test_sensor_path:
+                  type: string
+                  nullable: true
+                test_video_path:
+                  type: string
+                  nullable: true
+                test_sensor_array:
+                  type: array
+                  items:
+                    type: number
+                  nullable: true
+                test_video_array:
+                  type: array
+                  items:
+                    type: number
+                  nullable: true
+                threshold_sensor:
+                  type: number
+                  example: 0.875
+                threshold_video:
+                  type: number
+                  example: 0.75
+                fusion_weight_video:
+                  type: number
+                  example: 0.6
+      responses:
+        "200":
+          description: Authentication result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResult"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  schemas:
+    AuthResult:
+      type: object
+      properties:
+        modality:
+          type: string
+          example: both
+        chosen_user:
+          type: string
+          nullable: true
+        per_user_reports:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              sensor_score:
+                type: number
+                nullable: true
+              video_score:
+                type: number
+                nullable: true
+              fusion_score:
+                type: number
+                nullable: true
+        best_user:
+          type: string
+          nullable: true
+        best_fusion_score:
+          type: number
+          nullable: true
+        decision:
+          type: string
+          example: ACCEPT
+        reasons:
+          type: array
+          items:
+            type: string
+        thresholds:
+          type: object
+          properties:
+            sensor:
+              type: number
+            video:
+              type: number
+            fusion_weight_video:
+              type: number
+        liveness:
+          type: object
+          nullable: true
+          properties:
+            passed:
+              type: boolean
+            rate_ratio:
+              type: number
+            sensor_rate:
+              type: number
+            video_rate:
+              type: number
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: internal_error
+        msg:
+          type: string
+          example: "The truth value of an array with more than one element is ambiguous."
